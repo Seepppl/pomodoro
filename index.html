@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄钟</title>
+<style>
+/* ============================================================
+   CSS 变量（自定义属性）
+   通过修改 --accent 的值，一键切换专注/短休/长休的主题色
+   所有用到主题色的地方都引用 var(--accent)，无需逐个修改
+   ============================================================ */
+:root {
+  --color-focus: #e74c3c;   /* 专注模式：番茄红 */
+  --color-short: #2ecc71;   /* 短休息：清新绿 */
+  --color-long: #3498db;    /* 长休息：天空蓝 */
+  --bg: #fafafa;
+  --card-bg: #ffffff;
+  --text: #2c3e50;
+  --text-secondary: #95a5a6;
+  --shadow: 0 4px 24px rgba(0,0,0,0.08);
+  --radius: 20px;
+  --accent: var(--color-focus);  /* 默认使用专注色，运行时由 JS 动态切换 */
+}
+
+/* 全局重置：去掉所有元素的默认边距，统一使用 border-box 盒模型 */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+/* ============================================================
+   页面主体
+   - flex 布局让卡片水平和垂直居中
+   - 渐变背景色配合三种模式动态切换
+   - user-select: none 禁止选中文字（让按钮点按体验更好）
+   ============================================================ */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background 0.5s;  /* 切换模式时背景色过渡动画 */
+}
+
+/* 三种模式下的页面背景色（与卡片内主题色呼应） */
+body.focus-mode { background: linear-gradient(135deg, #fdf2f2 0%, #f9d5d3 100%); }
+body.short-mode  { background: linear-gradient(135deg, #f0faf4 0%, #c8f0d4 100%); }
+body.long-mode   { background: linear-gradient(135deg, #eef6fd 0%, #c5ddf5 100%); }
+
+/* ============================================================
+   主卡片
+   白色圆角容器，包含所有 UI 元素
+   ============================================================ */
+.card {
+  background: var(--card-bg);
+  border-radius: 28px;
+  box-shadow: var(--shadow);
+  padding: 48px 44px 40px;
+  text-align: center;
+  width: 380px;
+  transition: box-shadow 0.3s;
+}
+
+.card:hover { box-shadow: 0 8px 36px rgba(0,0,0,0.10); }
+
+h1 {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 8px;
+  letter-spacing: 0.5px;
+}
+
+.subtitle {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 28px;
+  font-weight: 500;
+}
+
+/* ============================================================
+   环形进度条区域
+   使用 SVG circle 实现圆形进度条
+   原理：设置 stroke-dasharray（虚线总长）和 stroke-dashoffset（虚线偏移）
+   当 offset 从 0 变到 周长时，圆弧从完整变为消失
+   SVG 旋转 -90deg 让起点从 12 点钟方向开始
+   ============================================================ */
+.ring-container {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  margin: 0 auto 24px;
+}
+
+.ring-container svg {
+  transform: rotate(-90deg);  /* 让圆弧起点从顶部开始 */
+  width: 100%;
+  height: 100%;
+}
+
+/* 底层灰色背景圆环 */
+.ring-bg {
+  fill: none;
+  stroke: #ecf0f1;
+  stroke-width: 8;
+}
+
+/* 上层彩色进度圆环：stroke-dashoffset 由 JS 动态计算 */
+.ring-progress {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 8;
+  stroke-linecap: round;       /* 圆角端点 */
+  transition: stroke-dashoffset 0.95s linear, stroke 0.4s;
+}
+
+/* ============================================================
+   倒计时数字
+   绝对定位在环形进度条的正中央
+   font-variant-numeric: tabular-nums 确保数字等宽，避免跳动
+   ============================================================ */
+.timer-text {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);  /* 真正居中（不需要知道元素宽高） */
+  font-size: 52px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+  transition: color 0.4s;
+}
+
+/* 计时结束时的脉冲动画：数字放大缩小 + 变色 */
+.timer-text.ringing {
+  animation: pulse 0.6s ease-in-out infinite;
+  color: var(--accent);
+}
+
+@keyframes pulse {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  50% { transform: translate(-50%, -50%) scale(1.06); }
+}
+
+/* ============================================================
+   模式切换标签栏
+   灰色胶囊背景上排布三个标签按钮
+   选中的标签有白色背景和彩色文字
+   ============================================================ */
+.tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 22px;
+  background: #f0f2f5;
+  border-radius: 14px;
+  padding: 5px;
+}
+
+.tab {
+  flex: 1;
+  padding: 10px 6px;
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: all 0.25s;
+  white-space: nowrap;
+}
+
+.tab:hover { color: var(--text); }
+
+.tab.active {
+  background: #fff;
+  color: var(--accent);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+
+/* ============================================================
+   番茄计数圆点
+   4 个圆点代表一轮（4 个番茄 = 1 轮长休息）
+   完成的圆点变为红色并带光晕
+   ============================================================ */
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 26px;
+}
+
+.dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #e0e4e8;
+  transition: all 0.3s;
+}
+
+.dot.done {
+  background: var(--color-focus);
+  box-shadow: 0 0 0 3px rgba(231,76,60,0.18);  /* 外圈光晕，不占布局空间 */
+}
+
+/* ============================================================
+   控制按钮
+   ============================================================ */
+.buttons {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+.btn {
+  padding: 12px 32px;
+  border: none;
+  border-radius: 26px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+  letter-spacing: 0.5px;
+}
+
+/* 按下时轻微缩小，提供触觉反馈 */
+.btn:active { transform: scale(0.96); }
+
+/* 主按钮（开始/暂停）：主题色背景 + 白色文字 */
+.btn-start {
+  background: var(--accent);
+  color: #fff;
+  min-width: 130px;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.15);
+}
+
+.btn-start:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 6px 20px rgba(0,0,0,0.20);
+}
+
+/* 次按钮（重置）：浅灰背景 */
+.btn-reset {
+  background: #ecf0f1;
+  color: var(--text-secondary);
+  min-width: 90px;
+}
+
+.btn-reset:hover {
+  background: #dfe4e8;
+  color: var(--text);
+}
+
+/* ============================================================
+   Toast 浮动提示
+   从屏幕顶部弹入，2.2秒后自动消失
+   使用 cubic-bezier 缓动实现弹性动画
+   ============================================================ */
+.toast {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-120px);  /* 默认藏在屏幕上方 */
+  background: #2c3e50;
+  color: #fff;
+  padding: 14px 28px;
+  border-radius: 30px;
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: none;  /* 不响应鼠标事件，不影响下层元素点击 */
+  opacity: 0;
+  transition: all 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275);  /* 弹性缓出 */
+  z-index: 100;
+}
+
+.toast.show {
+  transform: translateX(-50%) translateY(0);  /* 滑入可视区域 */
+  opacity: 1;
+}
+</style>
+</head>
+<body class="focus-mode">
+
+<!-- ============================================================
+     HTML 结构
+     ============================================================ -->
+<div class="card">
+  <h1>番茄钟</h1>
+  <p class="subtitle" id="modeLabel">专注工作</p>
+
+  <!-- SVG 环形进度条 + 居中倒计时数字 -->
+  <div class="ring-container">
+    <svg viewBox="0 0 220 220">
+      <!-- 底层灰色轨道圆环 -->
+      <circle class="ring-bg" cx="110" cy="110" r="100"/>
+      <!-- 上层彩色进度圆环，stroke-dasharray/dashoffset 由 JS 控制 -->
+      <circle class="ring-progress" id="ring" cx="110" cy="110" r="100"
+        stroke-dasharray="628.32" stroke-dashoffset="0"/>
+    </svg>
+    <div class="timer-text" id="timerDisplay">25:00</div>
+  </div>
+
+  <!-- 模式切换标签 -->
+  <div class="tabs">
+    <button class="tab active" data-mode="focus">专注</button>
+    <button class="tab" data-mode="short">短休息</button>
+    <button class="tab" data-mode="long">长休息</button>
+  </div>
+
+  <!-- 番茄计数圆点（4个一轮） -->
+  <div class="dots" id="dotsContainer">
+    <span class="dot"></span>
+    <span class="dot"></span>
+    <span class="dot"></span>
+    <span class="dot"></span>
+  </div>
+
+  <!-- 操作按钮 -->
+  <div class="buttons">
+    <button class="btn btn-start" id="btnStart">开始</button>
+    <button class="btn btn-reset" id="btnReset">重置</button>
+  </div>
+</div>
+
+<!-- Toast 提示容器 -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ============================================================
+// 常量定义
+// ============================================================
+
+// 圆周长 = 2 × π × 半径100 = 628.32
+// 这是 SVG stroke-dasharray 的总长度，用于计算进度偏移
+const CIRCUMFERENCE = 2 * Math.PI * 100;
+
+// 三种计时模式配置
+// 每个模式有：显示标签、分钟数、主题颜色、body 的 CSS class
+const MODES = {
+  focus: { label: '专注工作', minutes: 25, color: '#e74c3c', bodyClass: 'focus-mode' },
+  short: { label: '短休息',   minutes: 5,  color: '#2ecc71', bodyClass: 'short-mode' },
+  long:  { label: '长休息',   minutes: 15, color: '#3498db', bodyClass: 'long-mode' },
+};
+
+// ============================================================
+// 状态变量
+// ============================================================
+
+let currentMode = 'focus';                          // 当前模式：focus | short | long
+let timeLeft = MODES.focus.minutes * 60;             // 剩余秒数
+let timerId = null;                                  // setInterval 返回的 ID，null 表示未运行
+let pomodorosDone = 0;                               // 已完成番茄数（0~4，满4自动重置）
+
+// ============================================================
+// DOM 元素引用（一次性查询，避免重复 document.getElementById）
+// ============================================================
+const timerDisplay = document.getElementById('timerDisplay');
+const ring = document.getElementById('ring');
+const btnStart = document.getElementById('btnStart');
+const btnReset = document.getElementById('btnReset');
+const modeLabel = document.getElementById('modeLabel');
+const dotsContainer = document.getElementById('dotsContainer');
+const dots = dotsContainer.querySelectorAll('.dot');
+const toast = document.getElementById('toast');
+const tabs = document.querySelectorAll('.tab');
+const body = document.body;
+
+// ============================================================
+// 工具函数
+// ============================================================
+
+/**
+ * 将秒数格式化为 MM:SS 字符串
+ * 例：formatTime(65) → "01:05"
+ * padStart(2, '0') 确保个位数前面补零
+ */
+function formatTime(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+// ============================================================
+// 核心函数
+// ============================================================
+
+/**
+ * 更新所有显示元素：倒计时数字、环形进度条、浏览器标签页标题
+ *
+ * 环形进度条原理：
+ * stroke-dasharray=628.32 表示虚线总长 = 圆周长
+ * stroke-dashoffset 控制虚线起点偏移
+ * 当 offset 从 0 → 628.32 时，圆弧从完整 → 完全消失
+ * 因此：offset = 周长 × (1 - 剩余比例)
+ */
+function updateDisplay() {
+  const text = formatTime(timeLeft);
+  timerDisplay.textContent = text;
+  const total = MODES[currentMode].minutes * 60;
+  const progress = timeLeft / total;
+  const offset = CIRCUMFERENCE * (1 - progress);
+  ring.style.strokeDashoffset = offset;
+  document.title = text + ' - 番茄钟';
+}
+
+/**
+ * 切换到指定模式
+ * - 更新 CSS 变量和类名（切换主题色）
+ * - 重置时间和进度条
+ * - 清除响铃状态
+ *
+ * @param {string} mode - 'focus' | 'short' | 'long'
+ */
+function setMode(mode) {
+  currentMode = mode;
+  const total = MODES[mode].minutes * 60;
+  timeLeft = total;
+
+  const cfg = MODES[mode];
+  document.documentElement.style.setProperty('--accent', cfg.color);
+  body.className = cfg.bodyClass;
+  modeLabel.textContent = cfg.label;
+
+  tabs.forEach(t => t.classList.toggle('active', t.dataset.mode === mode));
+
+  updateDisplay();
+  updateStartButton();
+}
+
+/**
+ * 更新开始按钮的文字
+ * 三种状态对应三种文字：
+ * - 计时器运行中 → "暂停"
+ * - 已暂停且还没走完 → "继续"
+ * - 初始状态或已走完 → "开始"
+ */
+function updateStartButton() {
+  if (timerId) {
+    btnStart.textContent = '暂停';
+  } else {
+    const total = MODES[currentMode].minutes * 60;
+    btnStart.textContent = timeLeft < total ? '继续' : '开始';
+  }
+}
+
+/**
+ * 开始/暂停计时器（同一个按钮两种功能）
+ * - 如果计时器正在运行 → 暂停
+ * - 如果正在响铃 → 清除响铃状态并重置
+ * - 否则 → 开始倒计时
+ */
+function startTimer() {
+  if (timerId) {
+    pauseTimer();
+    return;
+  }
+
+  if (timerDisplay.classList.contains('ringing')) {
+    setMode(currentMode);
+  }
+
+  timerId = setInterval(() => {
+    timeLeft--;
+    updateDisplay();
+
+    if (timeLeft <= 0) {
+      finishTimer();
+    }
+  }, 1000);
+
+  updateStartButton();
+}
+
+/**
+ * 暂停计时器：清除 interval，保留当前剩余时间
+ */
+function pauseTimer() {
+  clearInterval(timerId);
+  timerId = null;
+  updateStartButton();
+}
+
+/**
+ * 重置计时器：停止计时 + 时间恢复为该模式的初始值
+ */
+function resetTimer() {
+  pauseTimer();
+  setMode(currentMode);
+}
+
+/**
+ * 计时结束处理 —— 这是整个应用最重要的逻辑函数
+ *
+ * 流程：
+ * 1. 停止计时器
+ * 2. 播放提示音 + 弹出通知
+ * 3. 根据当前模式决定下一步：
+ *    - 如果是专注模式结束 → 番茄数+1，判断是否满4个：
+ *      - 满4个：切换长休息（15分钟）
+ *      - 未满4个：切换短休息（5分钟）
+ *    - 如果是休息模式结束 → 切换回专注模式
+ */
+function finishTimer() {
+  clearInterval(timerId);
+  timerId = null;
+  timerDisplay.classList.add('ringing');
+  updateDisplay();
+  updateStartButton();
+  playSound();
+  notify();
+
+  if (currentMode === 'focus') {
+    pomodorosDone = Math.min(pomodorosDone + 1, 4);
+    updateDots();
+
+    if (pomodorosDone >= 4) {
+      pomodorosDone = 0;
+      setMode('long');
+      showToast('完成 4 个番茄！该长休息啦~');
+    } else {
+      setMode('short');
+      showToast('番茄完成！休息一下吧~');
+    }
+  } else {
+    setMode('focus');
+    showToast('休息结束，继续加油！');
+  }
+}
+
+/**
+ * 更新番茄计数圆点
+ * 遍历 4 个圆点，给前 pomodorosDone 个添加 .done 类（变红+光晕）
+ */
+function updateDots() {
+  dots.forEach((d, i) => d.classList.toggle('done', i < pomodorosDone));
+}
+
+// ============================================================
+// 通知与音效
+// ============================================================
+
+/**
+ * 显示浮动提示（Toast）
+ * 从屏幕顶部弹入，2.2 秒后自动消失
+ * @param {string} msg - 提示文字
+ */
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 2200);
+}
+
+/**
+ * 播放提示音
+ * 使用 Web Audio API 在浏览器中合成音效，无需任何音频文件
+ * 原理：创建三个 OscillatorNode（振荡器），依次播放 C5 → E5 → G5
+ *       每个音符间隔 0.18 秒，形成上行和弦琶音
+ *       GainNode 控制音量淡出（0.5秒内从 30% 衰减到几乎无声）
+ */
+// 音频上下文单例（避免每次播放都创建新的 AudioContext）
+let audioCtx = null;
+function getAudioContext() {
+  if (!audioCtx) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (Ctor) audioCtx = new Ctor();
+  }
+  return audioCtx;
+}
+
+function playSound() {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const notes = [523.25, 659.25, 783.99];   // C5, E5, G5
+
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+
+      gain.gain.setValueAtTime(0.3, ctx.currentTime + i * 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.18 + 0.5);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(ctx.currentTime + i * 0.18);
+      osc.stop(ctx.currentTime + i * 0.18 + 0.5);
+    });
+  } catch (e) { /* 浏览器不支持 Audio API 时静默失败 */ }
+}
+
+/**
+ * 弹出浏览器桌面通知
+ * 首次使用时浏览器会弹出权限请求
+ * 只有在用户已授权的情况下才会显示通知
+ */
+function notify() {
+  if (Notification.permission === 'granted') {
+    new Notification('番茄钟', { body: '时间到！', icon: '🍅' });
+  } else if (Notification.permission === 'default') {
+    // 尚未询问过权限 → 请求授权（但不立即弹通知，等下次）
+    Notification.requestPermission();
+  }
+}
+
+// ============================================================
+// 事件绑定
+// ============================================================
+
+// 开始/暂停按钮点击
+btnStart.addEventListener('click', startTimer);
+
+// 重置按钮点击
+btnReset.addEventListener('click', resetTimer);
+
+// 模式切换标签点击
+// 注意：计时器运行期间禁止切换模式（防止意外中断番茄钟）
+tabs.forEach(tab => {
+  tab.addEventListener('click', () => {
+    if (timerId) return;  // 运行中，忽略点击
+    setMode(tab.dataset.mode);
+    pomodorosDone = 0;    // 手动切换模式时重置番茄计数
+    updateDots();
+  });
+});
+
+// 键盘快捷键
+// 空格键 → 开始/暂停
+// R 键  → 重置（不区分大小写，但排除 Ctrl+R 刷新页面）
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') {
+    e.preventDefault();        // 阻止空格默认行为（页面滚动）
+    startTimer();
+  } else if (e.code === 'KeyR' && !e.ctrlKey && !e.metaKey) {
+    resetTimer();
+  }
+});
+
+// 首次点击页面时请求通知权限（浏览器要求用户手势才能触发权限弹窗）
+document.addEventListener('click', () => {
+  if (Notification.permission === 'default') Notification.requestPermission();
+}, { once: true });  // { once: true } 表示此事件只触发一次
+
+// ============================================================
+// 初始化
+// ============================================================
+updateDisplay();       // 显示初始时间 "25:00"
+updateStartButton();   // 按钮显示"开始"
+updateDots();          // 圆点全部置灰
+</script>
+</body>
+</html>
